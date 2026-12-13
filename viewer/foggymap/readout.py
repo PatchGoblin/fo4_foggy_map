@@ -17,7 +17,7 @@ def status_line(editor_id: str, fog: FogMap, settings: Settings) -> str:
     return (
         f"{editor_id}   "
         f"area {fog.percent_area_explored:4.1f}%   "
-        f"tiles {fog.land_tiles_swept}/{fog.land_tile_count}   "
+        f"tiles {fog.playable_tiles_swept}/{fog.playable_tile_count}   "
         f"POIs {fog.pois_discovered}/{len(fog.pois)}   "
         f"sight {settings.area_radius / config.UNITS_PER_METRE:.0f} m   "
         f"{fog.sample_count} samples"
@@ -67,7 +67,7 @@ def _tile_verdict(
 
     fraction = fog.tile_coverage[tile_row, tile_col] * 100.0
     verdict = _VERDICTS.get(int(fog.tile_class[tile_row, tile_col]), "unvisited")
-    suffix = "" if fog.land_tiles[tile_row, tile_col] else " (no map here)"
+    suffix = "" if fog.playable_tiles[tile_row, tile_col] else " (beyond the border)"
     return f"tile {fraction:3.0f}% {verdict}{suffix}"
 
 

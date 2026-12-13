@@ -157,3 +157,35 @@ def test_watch_runs_the_tick_hook_on_every_pass_after_exporting(assets, data):
         watch(assets, data, on_tick=on_tick, sleep=sleep)
 
     assert events[:3] == [("tick", True), ("sleep", None), ("tick", True)]
+
+
+def test_watch_says_which_maps_are_not_calibrated(assets, data, capsys):
+    """An uncalibrated map draws fog off from the arrow; that must never be silent."""
+
+    def sleep(_):
+        raise _Stop
+
+    with pytest.raises(_Stop):
+        watch(assets, data, sleep=sleep)
+
+    out = capsys.readouterr().out
+    assert "Commonwealth: map not calibrated" in out
+    assert "NukaWorld: map not calibrated" in out
+
+
+def test_watch_names_a_calibrated_map_as_such(tmp_path, data, capsys):
+    directory = tmp_path / "vanilla"
+    directory.mkdir()
+    Image.fromarray(np.zeros((2048, 2048), dtype=np.uint8), mode="L").save(directory / "w.png")
+    (directory / "worldspaces.json").write_text(json.dumps({"Commonwealth": {
+        "editor_id": "Commonwealth", "nw_cell": [-33, 25], "se_cell": [28, -36],
+        "width_px": 2048, "height_px": 2048, "image": "w.png",
+    }}))
+
+    def sleep(_):
+        raise _Stop
+
+    with pytest.raises(_Stop):
+        watch(directory, data, sleep=sleep)
+
+    assert "Commonwealth: map calibrated" in capsys.readouterr().out

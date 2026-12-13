@@ -7,6 +7,7 @@ so this stays fast even on the 900 MB Fallout4.esm.
 
 from __future__ import annotations
 
+import os
 import struct
 import zlib
 from dataclasses import dataclass
@@ -75,6 +76,81 @@ def _iter_records(handle, end: int):
         if flags & COMPRESSED_FLAG:
             payload = zlib.decompress(payload[4:])
         yield signature, form_id, payload
+
+
+# A REGN record with this header flag is a border region: its polygons are the
+# worldspace's invisible walls, so together they bound everywhere the player can reach.
+BORDER_REGION_FLAG = 0x40
+
+# Identifies a record across plugins: (defining file, lower-case; id within that file).
+FormRef = tuple[str, int]
+
+
+def _masters(handle) -> list[str]:
+    """The TES4 header's master files, in load-index order."""
+    handle.seek(0)
+    header = handle.read(RECORD_HEADER_SIZE)
+    _, size = struct.unpack_from("<4sI", header)
+    return [
+        data.rstrip(b"\x00").decode("utf-8", "replace").lower()
+        for signature, data in _iter_subrecords(handle.read(size))
+        if signature == b"MAST"
+    ]
+
+
+def _resolve(form_id: int, masters: list[str], own_name: str) -> FormRef:
+    """A form ID's top byte indexes the master list; one past the end is the file itself."""
+    index = form_id >> 24
+    return (masters[index] if index < len(masters) else own_name, form_id & 0xFFFFFF)
+
+
+def read_borders(esm_path: str) -> dict[FormRef, list[np.ndarray]]:
+    """Every border polygon in ``esm_path``, keyed by the worldspace it bounds.
+
+    A DLC can add borders to another plugin's worldspace -- DLCCoast.esm extends the
+    Commonwealth -- so worldspaces are named through the master list, and callers
+    union what each plugin contributes. Polygons are (n, 2) arrays of world X, Y.
+    """
+    own_name = os.path.basename(esm_path).lower()
+    borders: dict[FormRef, list[np.ndarray]] = {}
+    with open(esm_path, "rb") as handle:
+        masters = _masters(handle)
+        handle.seek(0)
+        _, header_size = struct.unpack_from("<4sI", handle.read(8))
+        file_end = handle.seek(0, 2)
+        handle.seek(RECORD_HEADER_SIZE + header_size)
+
+        while handle.tell() < file_end:
+            start = handle.tell()
+            group_header = handle.read(RECORD_HEADER_SIZE)
+            if len(group_header) < RECORD_HEADER_SIZE:
+                break
+            signature, size, label = struct.unpack_from("<4sI4s", group_header)
+            if signature != b"GRUP":
+                break
+            if label != b"REGN":
+                handle.seek(start + size)
+                continue
+            while handle.tell() < start + size:
+                header = handle.read(RECORD_HEADER_SIZE)
+                record_sig, record_size, flags, _ = struct.unpack_from("<4sIII", header)
+                payload = handle.read(record_size)
+                if record_sig != b"REGN" or not flags & BORDER_REGION_FLAG:
+                    continue
+                if flags & COMPRESSED_FLAG:
+                    payload = zlib.decompress(payload[4:])
+                worldspace = None
+                polygons = []
+                for sub_sig, sub_data in _iter_subrecords(payload):
+                    if sub_sig == b"WNAM" and len(sub_data) >= 4:
+                        worldspace = _resolve(struct.unpack_from("<I", sub_data)[0], masters, own_name)
+                    elif sub_sig == b"RPLD" and len(sub_data) >= 24:
+                        points = np.frombuffer(sub_data, dtype="<f4").reshape(-1, 2)
+                        polygons.append(points.astype(float))
+                if worldspace is not None and polygons:
+                    borders.setdefault(worldspace, []).extend(polygons)
+            handle.seek(start + size)
+    return borders
 
 
 def read_worldspace_map_data(esm_path: str) -> dict[str, WorldspaceMapData]:

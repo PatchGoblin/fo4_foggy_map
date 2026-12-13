@@ -169,10 +169,14 @@ def _publish_worldspace(assets_dir, data_dir, editor_id, out, settings) -> dict:
     os.makedirs(out, exist_ok=True)
 
     _write_fog_png(os.path.join(out, "fog.png"), fog.alpha)
-    relief = load_manifest(assets_dir)[editor_id].get("relief")
+    entry = load_manifest(assets_dir)[editor_id]
+    relief = entry.get("relief")
     if relief:
-        Image.open(os.path.join(str(assets_dir), relief)).convert("RGB").save(
-            os.path.join(out, "relief.webp"), quality=RELIEF_QUALITY, method=6)
+        image = Image.open(os.path.join(str(assets_dir), relief)).convert("RGB")
+        if worldspace.calibrated:
+            # The relief covers the MNAM cells; the calibrated fog covers more.
+            image = relief_in_grid(image, _relief_grid(entry, image), grid)
+        image.save(os.path.join(out, "relief.webp"), quality=RELIEF_QUALITY, method=6)
     _write_json(os.path.join(out, "path.json"), path_runs(grid, samples))
     _write_json(os.path.join(out, "markers.json"), [
         {"name": poi.name, "col": round(col, 2), "row": round(row, 2),
@@ -198,6 +202,42 @@ def _publish_worldspace(assets_dir, data_dir, editor_id, out, settings) -> dict:
         # the way the real fog was built.
         "reveal_radius_px": round(settings.area_radius / grid.units_per_px_x, 2),
     }
+
+
+def _relief_grid(entry: dict, relief: Image.Image) -> Grid:
+    """The relief's own frame: point samples from the MNAM north-west corner, so sample
+    ``i`` sits at world ``min_x + i * spacing`` and the last one on the far edge."""
+    return Grid.from_cells(
+        nw_cell_x=entry["nw_cell"][0],
+        nw_cell_y=entry["nw_cell"][1],
+        se_cell_x=entry["se_cell"][0],
+        se_cell_y=entry["se_cell"][1],
+        width_px=relief.width - 1,
+        height_px=relief.height - 1,
+    )
+
+
+def relief_in_grid(relief: Image.Image, relief_grid: Grid, grid: Grid) -> Image.Image:
+    """Redraw the relief over ``grid``'s world bounds at the relief's own sample spacing.
+
+    The page stretches the relief over the fog's frame, so a calibrated fog -- which
+    covers more of the world than the MNAM cells the relief was rendered from -- needs
+    the relief in that same frame. Beyond the relief's edge is left black, as the
+    Pip-Boy map leaves it.
+    """
+    width = round(grid.width_units / relief_grid.units_per_px_x)
+    height = round(grid.height_units / relief_grid.units_per_px_y)
+    out_x = grid.width_units / width
+    out_y = grid.height_units / height
+    in_x, in_y = relief_grid.units_per_px_x, relief_grid.units_per_px_y
+    # Output pixel edge X is world grid.min_x + X * out_x; input sample i is centred on
+    # continuous coordinate i + 0.5, at world relief_grid.min_x + i * in_x.
+    coefficients = (
+        out_x / in_x, 0.0, (grid.min_x - relief_grid.min_x) / in_x + 0.5 - 0.5 * out_x / in_x,
+        0.0, out_y / in_y, (relief_grid.max_y - grid.max_y) / in_y + 0.5 - 0.5 * out_y / in_y,
+    )
+    return relief.transform((width, height), Image.Transform.AFFINE, coefficients,
+                            resample=Image.Resampling.BILINEAR, fillcolor=(0, 0, 0))
 
 
 def _write_fog_png(path: str, alpha: np.ndarray) -> None:

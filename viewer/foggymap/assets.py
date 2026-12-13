@@ -16,7 +16,7 @@ from PIL import Image
 
 from foggymap.ba2 import extract_texture
 from foggymap.config import CELL_UNITS
-from foggymap.fo4_esm import SAMPLES_PER_CELL, read_terrain, read_worldspace_map_data
+from foggymap.fo4_esm import SAMPLES_PER_CELL, read_borders, read_terrain, read_worldspace_map_data
 from foggymap.pipeline import MANIFEST_NAME
 from foggymap.relief import render_relief
 
@@ -87,6 +87,29 @@ def _relief(esm_path: str, map_data) -> Image.Image | None:
     return Image.fromarray(pixels, mode="RGB")
 
 
+def _all_borders(data_dir: str, sources) -> dict:
+    """Border polygons from every installed plugin, combined per worldspace.
+
+    A DLC extends the Commonwealth's borders as well as bounding its own worldspace,
+    so each plugin's contribution is kept. A plugin whose regions cannot be read costs
+    only its own borders, and says so.
+    """
+    combined: dict = {}
+    for source in sources:
+        esm = os.path.join(data_dir, source.esm)
+        if not os.path.isfile(esm):
+            continue
+        try:
+            found = read_borders(esm)
+        except Exception as error:  # noqa: BLE001 - reported; the fog does not need it
+            print(f"no border regions from {source.esm}: {type(error).__name__}: {error}",
+                  flush=True)
+            continue
+        for worldspace, polygons in found.items():
+            combined.setdefault(worldspace, []).extend(polygons)
+    return combined
+
+
 def build_assets(data_dir: str, out_dir, sources=MAP_SOURCES) -> dict:
     """Extract each available map image to ``out_dir`` and return (and write) the manifest.
 
@@ -120,6 +143,8 @@ def build_assets(data_dir: str, out_dir, sources=MAP_SOURCES) -> dict:
             f"no map could be built from {data_dir}; missing {', '.join(missing)}"
         )
 
+    borders = _all_borders(data_dir, sources)
+
     os.makedirs(out_dir, exist_ok=True)
     manifest: dict[str, dict] = {}
     for source, map_data, image, relief in loaded:
@@ -140,6 +165,14 @@ def build_assets(data_dir: str, out_dir, sources=MAP_SOURCES) -> dict:
             # None when the terrain could not be read; present either way, so the
             # companion can tell a failed relief from assets built before reliefs.
             "relief": relief_name,
+            # The worldspace's invisible walls, in world units: everything inside is
+            # walkable or swimmable, so it is what the explored percentage is out of.
+            # An empty list means none were found and the whole map stands in.
+            "border": [
+                [[float(x), float(y)] for x, y in polygon]
+                for polygon in borders.get(
+                    (source.esm.lower(), map_data.form_id & 0xFFFFFF), [])
+            ],
         }
 
     # Written aside and renamed into place, so the manifest never exists half-written.

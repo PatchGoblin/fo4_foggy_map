@@ -21,6 +21,17 @@ SOURCES = (
 )
 
 
+# What each fake plugin's border regions contribute, keyed as read_borders keys them.
+# The DLC extends the Commonwealth as well as bounding its own worldspace.
+BORDERS = {
+    "Fallout4.esm": {("fallout4.esm", 0x3C): [np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])]},
+    "DLCNukaWorld.esm": {
+        ("fallout4.esm", 0x3C): [np.array([[5.0, 5.0], [6.0, 5.0], [5.0, 6.0]])],
+        ("dlcnukaworld.esm", 0x3C): [np.array([[9.0, 9.0], [8.0, 9.0], [9.0, 8.0]])],
+    },
+}
+
+
 def _png_bytes() -> bytes:
     pixels = np.zeros((8, 8, 3), dtype=np.uint8)
     pixels[:, ::2] = 200
@@ -52,6 +63,13 @@ def fake_readers(monkeypatch):
         heights[:, 48:] = 1000.0
         return Terrain(heights=heights, water=np.full_like(heights, 500.0))
 
+    def read_borders(esm_path):
+        name = esm_path.replace("\\", "/").rsplit("/", 1)[-1]
+        if name in failing:
+            raise ValueError(f"unreadable regions in {name}")
+        return BORDERS.get(name, {})
+
+    monkeypatch.setattr(assets, "read_borders", read_borders)
     monkeypatch.setattr(assets, "read_worldspace_map_data", read_map_data)
     monkeypatch.setattr(assets, "extract_texture", extract)
     monkeypatch.setattr(assets, "read_terrain", read_terrain)
@@ -168,3 +186,28 @@ def test_unreadable_terrain_costs_only_the_relief(tmp_path, fake_readers, capsys
     assert manifest["Commonwealth"]["relief"] is None
     assert (out / "worldmap_Commonwealth.png").exists()
     assert "unreadable terrain" in capsys.readouterr().out
+
+
+def test_borders_from_every_installed_plugin_are_recorded(tmp_path, fake_readers):
+    game = tmp_path / "Data"
+    _install(game, "Fallout4.esm", "Fallout4 - Textures6.ba2",
+             "DLCNukaWorld.esm", "DLCNukaWorld - Textures.ba2")
+
+    manifest = build_assets(str(game), tmp_path / "assets", SOURCES)
+
+    assert manifest["Commonwealth"]["border"] == [
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], [[5.0, 5.0], [6.0, 5.0], [5.0, 6.0]]]
+    assert manifest["NukaWorld"]["border"] == [[[9.0, 9.0], [8.0, 9.0], [9.0, 8.0]]]
+
+
+def test_unreadable_regions_cost_only_that_plugins_borders(tmp_path, fake_readers, capsys):
+    game = tmp_path / "Data"
+    _install(game, "Fallout4.esm", "Fallout4 - Textures6.ba2",
+             "DLCNukaWorld.esm", "DLCNukaWorld - Textures.ba2")
+    fake_readers.add("DLCNukaWorld.esm")
+
+    manifest = build_assets(str(game), tmp_path / "assets", SOURCES)
+
+    assert manifest["Commonwealth"]["border"] == [[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]]
+    assert manifest["NukaWorld"]["border"] == []
+    assert "unreadable regions in DLCNukaWorld.esm" in capsys.readouterr().out

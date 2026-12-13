@@ -12,7 +12,7 @@ from foggymap.coverage import (
     _disc,
     classify_tiles,
     coverage_mask,
-    land_tile_mask,
+    playable_mask,
     rasterize_path,
     tile_scores,
 )
@@ -118,15 +118,34 @@ def test_closing_fills_a_narrow_stripe_missed_between_two_parallel_passes():
     assert _revealed_at(smoothed, 5 * CELL, middle), "closing should bridge the sliver"
 
 
-def test_land_tiles_exclude_the_blank_ocean():
-    """Open water is drawn as flat black, and must not count as forever unexplored."""
-    intensity = np.zeros((SYNTHETIC.height_px, SYNTHETIC.width_px), dtype=np.uint8)
-    intensity[:, : SYNTHETIC.width_px // 2 : 7] = 200  # contour lines over the west half
+def test_the_playable_area_is_what_the_border_polygons_enclose():
+    """Land and sea alike: everything inside the invisible walls can be reached."""
+    square = [(2 * CELL, 2 * CELL), (6 * CELL, 2 * CELL), (6 * CELL, 6 * CELL), (2 * CELL, 6 * CELL)]
 
-    land = land_tile_mask(intensity, SYNTHETIC, tile_units=CELL)
+    playable = playable_mask(SYNTHETIC, [square])
 
-    assert land[:, 0].all(), "west half is drawn land"
-    assert not land[:, -1].any(), "east half is blank water"
+    assert _revealed_at(playable, 4 * CELL, 4 * CELL)
+    assert not _revealed_at(playable, 8 * CELL, 8 * CELL)
+    assert playable.mean() == pytest.approx(16 / 100, abs=0.01)
+
+
+def test_the_playable_area_is_the_union_of_every_border_polygon():
+    west = [(0, 0), (3 * CELL, 0), (3 * CELL, 10 * CELL), (0, 10 * CELL)]
+    overlapping = [(2 * CELL, 0), (5 * CELL, 0), (5 * CELL, 10 * CELL), (2 * CELL, 10 * CELL)]
+
+    playable = playable_mask(SYNTHETIC, [west, overlapping])
+
+    assert playable.mean() == pytest.approx(0.5, abs=0.01)
+
+
+def test_a_border_reaching_past_the_map_is_clipped_to_it():
+    huge = [(-50 * CELL, -50 * CELL), (50 * CELL, -50 * CELL), (50 * CELL, 50 * CELL), (-50 * CELL, 50 * CELL)]
+
+    assert playable_mask(SYNTHETIC, [huge]).all()
+
+
+def test_without_borders_the_whole_map_counts_as_playable():
+    assert playable_mask(SYNTHETIC, []).all()
 
 
 def test_tiles_are_classified_into_swept_partial_and_unvisited():

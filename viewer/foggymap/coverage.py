@@ -9,6 +9,7 @@ is not square (Nuka-World) come out right.
 from __future__ import annotations
 
 import numpy as np
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from foggymap.config import TILE_CLEAR_THRESHOLD, TILE_PARTIAL_THRESHOLD
@@ -166,22 +167,24 @@ def tile_scores(mask: np.ndarray, grid: Grid, tile_units: float) -> np.ndarray:
     return scores.reshape(rows, cols)
 
 
-def land_tile_mask(
-    intensity: np.ndarray, grid: Grid, tile_units: float, min_content: float = 0.005
-) -> np.ndarray:
-    """Which tiles contain any drawn map at all.
+def playable_mask(grid: Grid, borders) -> np.ndarray:
+    """Which pixels lie inside the worldspace's border polygons -- its invisible walls.
 
-    Out-of-bounds areas are flat black on the Pip-Boy map, while land carries contour
-    lines, roads or buildings. Without this the void would sit permanently in the
-    unexplored column and no playthrough could reach 100%.
+    That is everywhere the player can walk or swim, so it is what "the whole map" means
+    for the explored percentage, and covering all of it reaches 100%. It replaced a
+    mask guessed from the map art, which counted 1,090 Commonwealth tiles of open sea
+    and void (the map draws a grid over everything) and so could never reach 100%.
 
-    This is deliberately permissive and known to be approximate: the Commonwealth map
-    draws bathymetric contours over open water and a grid over everything, so some
-    unreachable tiles still count as land. That biases the explored percentage
-    downwards, which is the safe direction -- it never claims you have finished an
-    area you have not. Raise ``min_content`` to trim thin-content tiles.
+    ``borders`` is a list of polygons of world (x, y) points; their union is playable.
+    With none, the whole map counts.
     """
-    return tile_scores(intensity > 0, grid, tile_units) > min_content
+    if not len(borders):
+        return np.ones((grid.height_px, grid.width_px), dtype=bool)
+    canvas = Image.new("1", (grid.width_px, grid.height_px), 0)
+    draw = ImageDraw.Draw(canvas)
+    for polygon in borders:
+        draw.polygon([grid.to_px(float(x), float(y)) for x, y in polygon], fill=1)
+    return np.array(canvas, dtype=bool)
 
 
 def classify_tiles(

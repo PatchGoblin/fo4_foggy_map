@@ -381,3 +381,56 @@ def test_an_unreadable_profile_falls_back_to_the_load_order(assets, data, tmp_pa
 
     assert "mo2" not in _read(out / "data" / "player.json")["mods"]
     assert "MO2 profile" in capsys.readouterr().out
+
+
+# --- The relief under a calibrated map --------------------------------------------------
+
+def test_the_relief_is_redrawn_into_the_fogs_frame_keeping_world_positions():
+    """The relief covers the MNAM cells; a calibrated fog covers more. A terrain feature
+    must land on the same world position in both, or the site's fog slides off it."""
+    from foggymap.publish import relief_in_grid
+
+    relief_grid = Grid(0.0, 0.0, 2 * CELL, 2 * CELL, 64, 64)  # 65 samples, 128 units apart
+    samples = np.zeros((65, 65, 3), dtype=np.uint8)
+    samples[48, 16] = 255  # world (16 * 128, 2 * CELL - 48 * 128)
+    fog_grid = Grid(-1024.0, -2048.0, 2 * CELL + 3072.0, 2 * CELL + 1024.0, 96, 96)
+
+    out = np.asarray(relief_in_grid(Image.fromarray(samples, "RGB"), relief_grid, fog_grid))
+
+    # The page stretches the relief over the fog's world bounds, whatever its pixel count.
+    frame = Grid(fog_grid.min_x, fog_grid.min_y, fog_grid.max_x, fog_grid.max_y,
+                 out.shape[1], out.shape[0])
+    row, col = np.unravel_index(np.argmax(out[:, :, 0]), out.shape[:2])
+    expected = frame.to_px(16 * 128.0, 2 * CELL - 48 * 128.0)
+    assert (col + 0.5, row + 0.5) == pytest.approx(expected, abs=1.0)
+
+
+def test_the_resampled_relief_keeps_its_sample_density():
+    from foggymap.publish import relief_in_grid
+
+    relief_grid = Grid(0.0, 0.0, 2 * CELL, 2 * CELL, 64, 64)
+    fog_grid = Grid(-CELL, -CELL, 3 * CELL, 3 * CELL, 32, 32)
+
+    out = relief_in_grid(Image.new("RGB", (65, 65)), relief_grid, fog_grid)
+
+    assert out.size == (128, 128), "four cells across at 128 units per sample"
+
+
+def test_a_calibrated_map_publishes_its_relief_in_the_calibrated_frame(tmp_path, data, template):
+    from foggymap.calibration import grid_for
+
+    directory = tmp_path / "vanilla"
+    directory.mkdir()
+    entry = {"editor_id": "Commonwealth", "nw_cell": [-33, 25], "se_cell": [28, -36],
+             "width_px": 2048, "height_px": 2048, "image": "w.png", "relief": "r.png"}
+    Image.fromarray(np.zeros((2048, 2048), dtype=np.uint8), mode="L").save(directory / "w.png")
+    Image.new("RGB", (62 * 32 + 1, 62 * 32 + 1), (0, 130, 0)).save(directory / "r.png")
+    (directory / "worldspaces.json").write_text(json.dumps({"Commonwealth": entry}))
+    out = tmp_path / "site"
+
+    build_site(directory, data, out, NOW, template_dir=template)
+
+    relief = Image.open(out / "data" / "Commonwealth" / "relief.webp")
+    grid, calibrated = grid_for(entry)
+    assert calibrated
+    assert relief.size == (round(grid.width_units / 128), round(grid.height_units / 128))

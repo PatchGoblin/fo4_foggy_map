@@ -40,7 +40,7 @@ def main() -> None:
         export_for_pipboy(worldspace, fog, args.data)
         print(
             f"{editor_id:16s} {fog.percent_area_explored:5.1f}% area  "
-            f"{fog.land_tiles_swept}/{fog.land_tile_count} tiles swept  "
+            f"{fog.playable_tiles_swept}/{fog.playable_tile_count} tiles swept  "
             f"{fog.pois_discovered}/{len(fog.pois)} POIs  "
             f"{fog.sample_count} samples  -> {path}"
         )

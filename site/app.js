@@ -196,7 +196,7 @@ function writeStats(stats) {
   figure.className = "figure";
   figure.textContent = `${Math.round(stats.percent_explored)}%`;
   const explored = document.createElement("p");
-  explored.textContent = "of the map explored on foot.";
+  explored.textContent = "of the map explored, walking or swimming.";
   const found = document.createElement("p");
   found.append("Found ", strong(`${stats.pois_found} of ${stats.pois_total}`), " locations.");
   const when = document.createElement("p");

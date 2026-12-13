@@ -14,10 +14,11 @@ from foggymap.coverage import (
     SWEPT,
     classify_tiles,
     coverage_mask,
-    land_tile_mask,
+    playable_mask,
     rasterize_path,
     tile_scores,
 )
+from foggymap.calibration import grid_for
 from foggymap.grid import Grid
 from foggymap.markers import Poi, disc_mask, load_pois
 from foggymap.paths import build_segments, load_samples
@@ -54,6 +55,16 @@ class Worldspace:
     grid: Grid
     intensity: np.ndarray
 
+    # Whether ``grid`` was measured from the game (see calibration.py) rather than taken
+    # from the worldspace's MNAM cells, which put the fog visibly off the player's arrow.
+    calibrated: bool = False
+
+    # Pixels inside the worldspace's border regions: everywhere walkable or swimmable,
+    # and so the whole of the map for the explored percentage. ``bordered`` is False
+    # when the assets carry no borders and the whole image stands in.
+    playable: np.ndarray | None = None
+    bordered: bool = False
+
 
 @dataclass(frozen=True)
 class FogMap:
@@ -67,8 +78,14 @@ class FogMap:
     alpha: np.ndarray
 
     tile_class: np.ndarray
-    land_tiles: np.ndarray
     tile_coverage: np.ndarray
+
+    # Per pixel: ground within sight of the walked path, and ground inside the borders.
+    coverage: np.ndarray
+    playable: np.ndarray
+
+    # Tiles at least half inside the borders: the ones the tile count is out of.
+    playable_tiles: np.ndarray
     pois: list[Poi]
     sample_count: int
 
@@ -81,18 +98,21 @@ class FogMap:
 
     @property
     def percent_area_explored(self) -> float:
-        """Mean coverage across tiles containing drawn land. Approximate by nature."""
-        if not self.land_tiles.any():
+        """Share of the walkable and swimmable area within sight of the walked path.
+
+        Measured by area inside the border regions, so exploring all of it is 100%.
+        """
+        if not self.playable.any():
             return 0.0
-        return 100.0 * float(self.tile_coverage[self.land_tiles].mean())
+        return 100.0 * float(self.coverage[self.playable].mean())
 
     @property
-    def land_tiles_swept(self) -> int:
-        return int(((self.tile_class == SWEPT) & self.land_tiles).sum())
+    def playable_tiles_swept(self) -> int:
+        return int(((self.tile_class == SWEPT) & self.playable_tiles).sum())
 
     @property
-    def land_tile_count(self) -> int:
-        return int(self.land_tiles.sum())
+    def playable_tile_count(self) -> int:
+        return int(self.playable_tiles.sum())
 
 
 def load_manifest(assets_dir) -> dict:
@@ -102,17 +122,18 @@ def load_manifest(assets_dir) -> dict:
 
 def load_worldspace(assets_dir, editor_id: str) -> Worldspace:
     entry = load_manifest(assets_dir)[editor_id]
-    grid = Grid.from_cells(
-        nw_cell_x=entry["nw_cell"][0],
-        nw_cell_y=entry["nw_cell"][1],
-        se_cell_x=entry["se_cell"][0],
-        se_cell_y=entry["se_cell"][1],
-        width_px=entry["width_px"],
-        height_px=entry["height_px"],
-    )
+    grid, calibrated = grid_for(entry)
     image_path = os.path.join(str(assets_dir), entry["image"])
     intensity = np.array(Image.open(image_path).convert("L"))
-    return Worldspace(editor_id=editor_id, grid=grid, intensity=intensity)
+    borders = entry.get("border") or []
+    return Worldspace(
+        editor_id=editor_id,
+        grid=grid,
+        intensity=intensity,
+        calibrated=calibrated,
+        playable=playable_mask(grid, borders),
+        bordered=bool(borders),
+    )
 
 
 def render(
@@ -136,6 +157,8 @@ def render(
         close_units=settings.close_units,
     )
     tile_coverage = tile_scores(coverage, grid, settings.tile_units)
+    playable = (worldspace.playable if worldspace.playable is not None
+                else np.ones(coverage.shape, dtype=bool))
 
     found_points = [(p.x, p.y) for p in pois if p.discovered]
     missed_points = [(p.x, p.y) for p in pois if not p.discovered]
@@ -162,8 +185,10 @@ def render(
         rgb=tint_map(worldspace.intensity, alpha) if with_rgb else None,
         alpha=alpha,
         tile_class=tile_class,
-        land_tiles=land_tile_mask(worldspace.intensity, grid, settings.tile_units),
         tile_coverage=tile_coverage,
+        coverage=coverage,
+        playable=playable,
+        playable_tiles=tile_scores(playable, grid, settings.tile_units) >= 0.5,
         pois=pois,
         sample_count=len(samples),
         player_position=(samples[-1].x, samples[-1].y) if samples else None,

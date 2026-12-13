@@ -23,7 +23,7 @@ class Recorder:
 def _write_manifest(assets_dir):
     assets_dir.mkdir(parents=True)
     (assets_dir / "worldspaces.json").write_text(
-        json.dumps({"Commonwealth": {"relief": "relief_Commonwealth.png"}}))
+        json.dumps({"Commonwealth": {"relief": "relief_Commonwealth.png", "border": []}}))
 
 
 def test_both_paths_are_required():
@@ -137,10 +137,25 @@ def test_assets_from_before_the_relief_map_are_rebuilt(tmp_path, capsys):
     assert "relief" in capsys.readouterr().out
 
 
+def test_assets_from_before_the_border_regions_are_rebuilt(tmp_path, capsys):
+    """Without borders the explored percentage counts open sea and void, and never
+    reaches 100%, so an existing install must pick them up."""
+    data = tmp_path / "data"
+    (data / "assets").mkdir(parents=True)
+    (data / "assets" / "worldspaces.json").write_text(
+        json.dumps({"Commonwealth": {"image": "x.png", "relief": "r.png"}}))
+    build = Recorder()
+
+    main(["--data", str(data), "--game-data", "unused"], watch_fn=Recorder(), build_fn=build)
+
+    assert build.calls == [("unused", str(data / "assets"))]
+    assert "border" in capsys.readouterr().out
+
+
 def test_a_relief_that_failed_to_build_is_not_retried_every_launch(tmp_path):
     data = tmp_path / "data"
     (data / "assets").mkdir(parents=True)
-    (data / "assets" / "worldspaces.json").write_text(json.dumps({"Commonwealth": {"relief": None}}))
+    (data / "assets" / "worldspaces.json").write_text(json.dumps({"Commonwealth": {"relief": None, "border": []}}))
     build = Recorder()
 
     main(["--data", str(data), "--game-data", "unused"], watch_fn=Recorder(), build_fn=build)

@@ -12,8 +12,11 @@ CELL = 4096
 MARKER_HEADER = "worldspace,form_id,name,x,y,radius,marker_type,discovered"
 
 
-def make_assets(directory, cells=4, px=128):
-    """A square worldspace whose west half is drawn land and east half is blank water."""
+def make_assets(directory, cells=4, px=128, border=None):
+    """A square worldspace whose west half is drawn land and east half is blank water.
+
+    ``border`` is the manifest's list of border polygons; None leaves the key out.
+    """
     intensity = np.zeros((px, px), dtype=np.uint8)
     intensity[:, : px // 2 : 4] = 180
     Image.fromarray(intensity, mode="L").save(directory / "worldmap_Test.png")
@@ -26,6 +29,7 @@ def make_assets(directory, cells=4, px=128):
                 "width_px": px,
                 "height_px": px,
                 "image": "worldmap_Test.png",
+                **({} if border is None else {"border": border}),
             }
         })
     )
@@ -64,7 +68,7 @@ def test_an_empty_data_directory_renders_a_fully_fogged_map(assets, data):
     assert fog.rgb.shape == (128, 128, 3)
     assert fog.sample_count == 0
     assert fog.percent_area_explored == 0.0
-    assert fog.land_tiles_swept == 0
+    assert fog.playable_tiles_swept == 0
 
 
 def test_walking_raises_the_explored_percentage(assets, data):
@@ -78,13 +82,56 @@ def test_walking_raises_the_explored_percentage(assets, data):
     assert 0.0 < after < 100.0
 
 
-def test_water_tiles_are_left_out_of_the_land_count(assets, data):
-    """Half the test map is blank water, so only half the tiles should be countable."""
-    worldspace = load_worldspace(assets, "Test")
+WEST_HALF = [[[0, 0], [2 * CELL, 0], [2 * CELL, 4 * CELL], [0, 4 * CELL]]]
+
+
+def test_the_percentage_is_of_the_area_inside_the_borders(tmp_path, data):
+    """Walking or swimming, anywhere the invisible walls allow is the whole of the map."""
+    worldspace = load_worldspace(make_assets(tmp_path, border=WEST_HALF), "Test")
+    write_path(data, [(i * 1000, 0.5 * CELL, 0.1 * CELL + i * 200.0) for i in range(80)])
 
     fog = render(worldspace, str(data))
 
-    assert fog.land_tile_count == 8, "4x4 tiles, west half drawn"
+    playable = worldspace.playable
+    expected = 100.0 * fog.coverage[playable].mean()
+    assert fog.percent_area_explored == pytest.approx(expected)
+    assert fog.percent_area_explored > 100.0 * fog.coverage.mean(), "the east half is no denominator"
+
+
+def test_ground_outside_the_borders_never_counts(tmp_path, data):
+    worldspace = load_worldspace(make_assets(tmp_path, border=WEST_HALF), "Test")
+    write_path(data, [(i * 1000, 3.9 * CELL, 0.1 * CELL + i * 200.0) for i in range(80)])
+    far_east_only = render(worldspace, str(data))
+
+    assert far_east_only.percent_area_explored < 100.0 * far_east_only.coverage.mean()
+
+
+def test_covering_all_of_the_playable_area_reaches_one_hundred_percent(tmp_path, data):
+    small = [[[1.5 * CELL, 1.5 * CELL], [2.5 * CELL, 1.5 * CELL], [2.5 * CELL, 2.5 * CELL],
+              [1.5 * CELL, 2.5 * CELL]]]
+    worldspace = load_worldspace(make_assets(tmp_path, border=small), "Test")
+    write_path(data, [(0, 2 * CELL, 2 * CELL)])
+
+    assert render(worldspace, str(data)).percent_area_explored == 100.0
+
+
+def test_without_borders_the_whole_map_is_the_denominator(assets, data):
+    worldspace = load_worldspace(assets, "Test")
+    write_path(data, [(i * 1000, 0.5 * CELL, 0.1 * CELL + i * 200.0) for i in range(80)])
+
+    fog = render(worldspace, str(data))
+
+    assert not worldspace.bordered
+    assert fog.percent_area_explored == pytest.approx(100.0 * fog.coverage.mean())
+
+
+def test_tiles_are_counted_where_the_map_is_playable(tmp_path, data):
+    worldspace = load_worldspace(make_assets(tmp_path, border=WEST_HALF), "Test")
+
+    fog = render(worldspace, str(data))
+
+    assert worldspace.bordered
+    assert fog.playable_tile_count == 8, "4x4 tiles, west half inside the border"
 
 
 def test_an_undiscovered_poi_darkens_swept_ground_in_the_final_image(assets, data):
@@ -208,3 +255,25 @@ def test_rendering_without_rgb_skips_the_tint_but_keeps_the_fog(wide_assets, dat
 
     assert mask_only.rgb is None
     np.testing.assert_array_equal(mask_only.alpha, full.alpha)
+
+
+def test_a_vanilla_commonwealth_uses_the_measured_pipboy_bounds(tmp_path):
+    """MNAM alone put the fog up to 66 px from the player's arrow; see calibration.py."""
+    Image.fromarray(np.zeros((2048, 2048), dtype=np.uint8), mode="L").save(tmp_path / "w.png")
+    (tmp_path / "worldspaces.json").write_text(json.dumps({"Commonwealth": {
+        "editor_id": "Commonwealth", "nw_cell": [-33, 25], "se_cell": [28, -36],
+        "width_px": 2048, "height_px": 2048, "image": "w.png",
+    }}))
+
+    worldspace = load_worldspace(tmp_path, "Commonwealth")
+
+    assert worldspace.calibrated
+    # Where the Pip-Boy drew the player's arrow at the CIT ruins.
+    assert worldspace.grid.to_px(-16715.99, -3112.38) == pytest.approx((972.3, 872.1), abs=0.3)
+
+
+def test_an_unmeasured_map_is_loaded_from_its_mnam_bounds_and_flagged(assets):
+    worldspace = load_worldspace(assets, "Test")
+
+    assert not worldspace.calibrated
+    assert worldspace.grid.units_per_px_x == 4 * CELL / 128

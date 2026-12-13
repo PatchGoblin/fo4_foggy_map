@@ -153,6 +153,8 @@ def _rebuild_reason(have: dict | None, game_data: str) -> str | None:
     # A relief that failed is recorded as None; only a missing key means old assets.
     if any(not isinstance(entry, dict) or "relief" not in entry for entry in have.values()):
         return "assets predate the relief map"
+    if any("border" not in entry for entry in have.values()):
+        return "assets predate the border regions"
     # DLC installed since the last build would otherwise never get fog.
     available = {
         source.editor_id for source in MAP_SOURCES

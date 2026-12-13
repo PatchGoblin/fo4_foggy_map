@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 
+from foggymap.calibration import grid_for
 from foggymap.pipboy import export_for_pipboy
 from foggymap.pipeline import Settings, load_manifest, load_worldspace, render
 from foggymap.watcher import fingerprint
@@ -57,6 +58,22 @@ def _export(assets_dir, data_dir, editor_ids, settings: Settings | None) -> list
     return written
 
 
+def calibration_report(assets_dir) -> list[str]:
+    """One line per worldspace saying whether its Pip-Boy map bounds were measured.
+
+    An uncalibrated map falls back to its MNAM cells, which drew the Commonwealth fog
+    up to 66 px off the player's arrow, so that is worth seeing in companion.log.
+    """
+    lines = []
+    for editor_id, entry in load_manifest(assets_dir).items():
+        if grid_for(entry)[1]:
+            lines.append(f"{editor_id}: map calibrated")
+        else:
+            lines.append(f"{editor_id}: map not calibrated, so its fog may sit off the "
+                         f"Pip-Boy arrow; see foggymap/calibration.py")
+    return lines
+
+
 def watch(assets_dir, data_dir, interval: float = 1.0, on_tick=None, sleep=time.sleep) -> None:
     """Export whenever the plugin writes new data. Runs until killed.
 
@@ -65,6 +82,8 @@ def watch(assets_dir, data_dir, interval: float = 1.0, on_tick=None, sleep=time.
     publishing rides along without a thread of its own.
     """
     print(f"watching {data_dir} every {interval:g}s", flush=True)
+    for line in calibration_report(assets_dir):
+        print(line, flush=True)
     seen: dict[str, tuple] = {}
 
     while True:
