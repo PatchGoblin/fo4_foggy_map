@@ -89,6 +89,8 @@ namespace FoggyMap
 					pipboyFogStrength = std::clamp(std::stof(std::string{ value }), 0.0F, 1.0F);
 				} else if (key == "PipboyFogGrid"sv) {
 					pipboyFogGrid = static_cast<std::uint32_t>(std::stoul(std::string{ value }));
+				} else if (key == "PipboyProbe"sv) {
+					pipboyProbe = AsBool(value);
 				}
 			} catch (const std::exception&) {
 				REX::WARN("ignoring malformed FoggyMap.ini value for {}", key);

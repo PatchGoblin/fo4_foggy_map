@@ -313,6 +313,166 @@ namespace FoggyMap::PipboyOverlay
 			}
 		}
 
+		// --- Placement probe -------------------------------------------------------------
+		//
+		// Read-only. Writes where the game has drawn everything on the map page, converted
+		// into TextureHolder_mc's coordinates (the space the fog is drawn in), next to the
+		// player's world position. Fitting those against markers.csv happens in Python.
+
+		bool g_probed{ false };
+
+		constexpr auto        kProbeDelay{ std::chrono::seconds{ 2 } };  // let markers populate
+		constexpr int         kProbeMaxDepth{ 8 };
+		constexpr std::size_t kProbeMaxNodes{ 6000 };
+
+		std::optional<double> NumberOf(const Scaleform::GFx::Value& a_value)
+		{
+			if (a_value.IsNumber()) {
+				return a_value.GetNumber();
+			}
+			if (a_value.IsInt()) {
+				return static_cast<double>(a_value.GetInt());
+			}
+			if (a_value.IsUInt()) {
+				return static_cast<double>(a_value.GetUInt());
+			}
+			return std::nullopt;
+		}
+
+		std::string Member(Scaleform::GFx::Value& a_object, const char* a_name)
+		{
+			Scaleform::GFx::Value value;
+			if (!a_object.GetMember(a_name, std::addressof(value))) {
+				return "-";
+			}
+			if (const auto number = NumberOf(value)) {
+				return std::format("{:.1f}", *number);
+			}
+			if (value.IsBoolean()) {
+				return value.GetBoolean() ? "true" : "false";
+			}
+			return "-";
+		}
+
+		// The object's origin in the texture holder's space, via the stage.
+		std::string InTextureSpace(
+			Scaleform::GFx::Movie& a_movie,
+			Scaleform::GFx::Value& a_object,
+			Scaleform::GFx::Value& a_textureHolder)
+		{
+			Scaleform::GFx::Value origin[2];
+			origin[0] = 0.0;
+			origin[1] = 0.0;
+			Scaleform::GFx::Value point;
+			a_movie.CreateObject(std::addressof(point), "flash.geom.Point", origin, 2);
+			if (!point.IsObject()) {
+				return "no-point";
+			}
+			Scaleform::GFx::Value argument[1];
+			argument[0] = point;
+			Scaleform::GFx::Value global;
+			if (!a_object.Invoke("localToGlobal", std::addressof(global), argument, 1) ||
+				!global.IsObject()) {
+				return "no-global";
+			}
+			argument[0] = global;
+			Scaleform::GFx::Value local;
+			if (!a_textureHolder.Invoke("globalToLocal", std::addressof(local), argument, 1) ||
+				!local.IsObject()) {
+				return "no-local";
+			}
+			return std::format("{},{}", Member(local, "x"), Member(local, "y"));
+		}
+
+		std::string TextOf(Scaleform::GFx::Value& a_object)
+		{
+			Scaleform::GFx::Value text;
+			if (!a_object.GetMember("text", std::addressof(text)) || !text.IsString()) {
+				return {};
+			}
+			std::string out{ text.GetString() };
+			std::ranges::replace(out, '\n', ' ');
+			std::ranges::replace(out, '\r', ' ');
+			std::ranges::replace(out, '\t', ' ');
+			return out;
+		}
+
+		void ProbeNode(
+			Scaleform::GFx::Movie&    a_movie,
+			Scaleform::GFx::Value&    a_node,
+			Scaleform::GFx::Value&    a_textureHolder,
+			const std::string&        a_path,
+			int                       a_depth,
+			std::vector<std::string>& a_lines)
+		{
+			if (a_lines.size() >= kProbeMaxNodes) {
+				return;
+			}
+			Scaleform::GFx::Value text;
+			a_node.Invoke("toString", std::addressof(text), nullptr, 0);
+
+			// depth, path, class, local x/y, texture-space x/y, visible, text
+			a_lines.push_back(std::format(
+				"{}\t{}\t{}\t{},{}\t{}\t{}\t{}",
+				a_depth,
+				a_path,
+				text.IsString() ? text.GetString() : "?",
+				Member(a_node, "x"),
+				Member(a_node, "y"),
+				InTextureSpace(a_movie, a_node, a_textureHolder),
+				Member(a_node, "visible"),
+				TextOf(a_node)));
+
+			if (a_depth >= kProbeMaxDepth) {
+				return;
+			}
+			const auto count = ChildCount(a_node);
+			for (std::int32_t index = 0; index < count && a_lines.size() < kProbeMaxNodes; ++index) {
+				auto child = ChildAt(a_node, index);
+				if (child.IsObject()) {
+					ProbeNode(a_movie, child, a_textureHolder,
+						std::format("{}/{}", a_path, NameOf(child)), a_depth + 1, a_lines);
+				}
+			}
+		}
+
+		void Probe(
+			Scaleform::GFx::Movie& a_movie,
+			RE::PipboyMenu&        a_menu,
+			Scaleform::GFx::Value& a_textureHolder)
+		{
+			std::vector<std::string> lines;
+			lines.push_back(std::format("opening\t{}", g_opening));
+
+			const auto* worldspace = Game::CurrentWorldspaceId();
+			lines.push_back(std::format("worldspace\t{}", worldspace ? worldspace : "(interior)"));
+			if (const auto* player = RE::PlayerCharacter::GetSingleton()) {
+				const auto& location = player->data.location;
+				lines.push_back(
+					std::format("player\t{:.2f}\t{:.2f}\t{:.2f}", location.x, location.y, location.z));
+			}
+			lines.push_back(std::format(
+				"textureholder\tx={} y={} w={} h={} scaleX={} scaleY={}",
+				Member(a_textureHolder, "x"), Member(a_textureHolder, "y"),
+				Member(a_textureHolder, "width"), Member(a_textureHolder, "height"),
+				Member(a_textureHolder, "scaleX"), Member(a_textureHolder, "scaleY")));
+			lines.emplace_back("# depth\tpath\tclass\tlocal x,y\ttexture x,y\tvisible\ttext");
+
+			const auto started = std::chrono::steady_clock::now();
+			ProbeNode(a_movie, a_menu.mapMenuObj.mapPageObj, a_textureHolder, "mapPage", 0, lines);
+			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now() - started);
+
+			std::error_code error;
+			std::filesystem::create_directories(Config::Get().outputDir, error);
+			std::ofstream out{ Config::Get().outputDir / "pipboy_probe.txt", std::ios::trunc };
+			for (const auto& line : lines) {
+				out << line << '\n';
+			}
+			WriteReport({ std::format("probe: {} nodes in {} ms{}", lines.size() - 5, elapsed.count(),
+				lines.size() >= kProbeMaxNodes ? " (hit the node cap)" : "") });
+		}
+
 		void BeginOpening()
 		{
 			g_open = true;
@@ -341,6 +501,7 @@ namespace FoggyMap::PipboyOverlay
 			g_open = false;
 			g_drawn = false;
 			g_waitNoted = false;
+			g_probed = false;
 			return;
 		}
 		if (!g_open) {
@@ -359,6 +520,12 @@ namespace FoggyMap::PipboyOverlay
 		const auto worldspace = WorldspaceForFog();
 		const auto fogPath = Config::Get().outputDir / std::format("pipboy_{}.fog", worldspace);
 		const auto stamp = StampOf(fogPath);
+
+		if (Config::Get().pipboyProbe && g_drawn && !g_probed &&
+			std::chrono::steady_clock::now() - g_openedAt >= kProbeDelay) {
+			g_probed = true;
+			Probe(*movie, *menu, textureHolder);
+		}
 
 		if (g_drawn && stamp == g_drawnStamp) {
 			return;

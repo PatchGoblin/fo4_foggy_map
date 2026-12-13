@@ -41,6 +41,12 @@ namespace FoggyMap
 		// Must divide the fog image (2048) evenly: 64, 128, 256.
 		std::uint32_t pipboyFogGrid{ 256 };
 
+		// Diagnostic: once per Pip-Boy opening, write pipboy_probe.txt with the player's
+		// world position and every display object under the map page, positioned in the
+		// fog's own coordinate space. Answers whether the game places its arrow and
+		// markers with the same world-to-map transform the fog uses.
+		bool pipboyProbe{ false };
+
 		static Config& Get();
 
 		// Reads Data/F4SE/Plugins/FoggyMap.ini if present. Never throws.
