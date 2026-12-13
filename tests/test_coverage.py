@@ -244,3 +244,21 @@ def test_closing_matches_closing_the_whole_image(seed):
     np.testing.assert_array_equal(
         coverage_mask(raster, SYNTHETIC, radius_units=radius, close_units=close), expected
     )
+
+
+def test_a_tile_score_can_count_only_the_ground_that_matters():
+    """A tile half beyond the border is fully explored once its playable half is."""
+    mask = np.zeros((SYNTHETIC.height_px, SYNTHETIC.width_px), dtype=bool)
+    within = np.zeros_like(mask)
+    within[:, :16] = True          # the west half of the first tile column (32 px wide)
+    mask[:, :16] = True            # all of it covered
+
+    assert tile_scores(mask, SYNTHETIC, CELL)[0, 0] == pytest.approx(0.5)
+    assert tile_scores(mask, SYNTHETIC, CELL, within=within)[0, 0] == pytest.approx(1.0)
+
+
+def test_a_tile_with_nothing_that_matters_scores_zero():
+    mask = np.ones((SYNTHETIC.height_px, SYNTHETIC.width_px), dtype=bool)
+    within = np.zeros_like(mask)
+
+    assert tile_scores(mask, SYNTHETIC, CELL, within=within)[0, 0] == 0.0

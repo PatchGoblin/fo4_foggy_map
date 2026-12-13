@@ -149,18 +149,23 @@ def expand_tiles(tile_values: np.ndarray, grid: Grid, tile_units: float) -> np.n
     return tile_values[np.ix_(tile_row, tile_col)]
 
 
-def tile_scores(mask: np.ndarray, grid: Grid, tile_units: float) -> np.ndarray:
+def tile_scores(
+    mask: np.ndarray, grid: Grid, tile_units: float, within: np.ndarray | None = None
+) -> np.ndarray:
     """Fraction of each tile that ``mask`` covers, as a (rows, columns) array.
 
-    Row 0 is the northernmost tile row, matching image orientation.
+    With ``within``, only those pixels count, in the total as well as the covered: a
+    tile half beyond the border is fully explored once its playable half is. A tile
+    with nothing ``within`` scores 0. Row 0 is the northernmost tile row.
     """
     rows, cols = tile_counts(grid, tile_units)
     tile_row, tile_col = _pixel_tile_indices(grid, tile_units)
 
     flat_index = (tile_row[:, None] * cols + tile_col[None, :]).ravel()
-    total = np.bincount(flat_index, minlength=rows * cols)
-    covered = np.bincount(flat_index, weights=mask.ravel().astype(float),
-                          minlength=rows * cols)
+    counted = None if within is None else within.ravel().astype(float)
+    total = np.bincount(flat_index, weights=counted, minlength=rows * cols)
+    hits = mask.ravel() if within is None else mask.ravel() & within.ravel()
+    covered = np.bincount(flat_index, weights=hits.astype(float), minlength=rows * cols)
 
     with np.errstate(invalid="ignore", divide="ignore"):
         scores = np.where(total > 0, covered / total, 0.0)

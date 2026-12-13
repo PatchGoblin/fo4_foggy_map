@@ -156,9 +156,9 @@ def render(
         radius_units=settings.area_radius,
         close_units=settings.close_units,
     )
-    tile_coverage = tile_scores(coverage, grid, settings.tile_units)
     playable = (worldspace.playable if worldspace.playable is not None
                 else np.ones(coverage.shape, dtype=bool))
+    tile_coverage = tile_scores(coverage, grid, settings.tile_units, within=playable)
 
     found_points = [(p.x, p.y) for p in pois if p.discovered]
     missed_points = [(p.x, p.y) for p in pois if not p.discovered]
@@ -177,6 +177,7 @@ def render(
         poi_cleared=cleared,
         poi_fogged=fogged,
         tile_units=settings.tile_units,
+        playable=playable,
     )
 
     # POIs are drawn as scene markers by the viewer, not burnt into the fog: outlines

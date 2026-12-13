@@ -277,3 +277,26 @@ def test_an_unmeasured_map_is_loaded_from_its_mnam_bounds_and_flagged(assets):
 
     assert not worldspace.calibrated
     assert worldspace.grid.units_per_px_x == 4 * CELL / 128
+
+
+def test_the_fog_stops_at_the_border(tmp_path, data):
+    worldspace = load_worldspace(make_assets(tmp_path, border=WEST_HALF), "Test")
+
+    fog = render(worldspace, str(data))
+
+    assert fog.alpha[:, :48].min() > 0, "unexplored inside the border"
+    assert fog.alpha[:, 80:].max() == 0, "nothing beyond it"
+
+
+def test_a_tile_straddling_the_border_is_swept_once_its_playable_part_is(tmp_path, data):
+    """Otherwise coastal tiles could never clear, however thoroughly walked."""
+    straddling = [[[0, 0], [1.5 * CELL, 0], [1.5 * CELL, 4 * CELL], [0, 4 * CELL]]]
+    worldspace = load_worldspace(make_assets(tmp_path, cells=4, px=128, border=straddling), "Test")
+    # Seeing a cell either side of x = 0.75 cells covers the whole playable strip, but
+    # only x 1 to 1.75 of tile column 1: three quarters of the tile, short of swept.
+    write_path(data, [(i * 1000, 0.75 * CELL, i * 200.0) for i in range(82)])
+
+    fog = render(worldspace, str(data), Settings(sight_distance=CELL, sight_fraction=1.0))
+
+    from foggymap.coverage import SWEPT
+    assert fog.tile_class[1, 1] == SWEPT, "tile (1,1) is half beyond the border"

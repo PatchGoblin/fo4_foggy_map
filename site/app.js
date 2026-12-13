@@ -106,16 +106,17 @@ function showEmpty(text) {
 async function show(id) {
   const folder = `data/${id}`;
   const stats = summary.worldspaces[id];
-  const [runs, markers, fog, relief] = await Promise.all([
+  const [runs, markers, fog, relief, playable] = await Promise.all([
     getJson(`${folder}/path.json`),
     getJson(`${folder}/markers.json`),
     dataImage(`${folder}/fog.png`),
     stats.relief ? dataImage(`${folder}/relief.webp`) : Promise.resolve(null),
+    stats.playable ? dataImage(`${folder}/playable.png`) : Promise.resolve(null),
   ]);
   await loadIcons(markers);
   cancelLoop();
   view = { id, stats, markers, relief, fog: tintFog(fog), runs: timeRuns(runs) };
-  darkness = makeDarkness(stats);
+  darkness = makeDarkness(stats, playable);
   markRevealTimes(view.markers, view.runs, stats.reveal_radius_px || 40);
   camera = { zoom: 1, col: stats.width_px / 2, row: stats.height_px / 2 };
   document.getElementById("title").textContent = NAMES[id] || id;
@@ -386,8 +387,9 @@ function drawWalker(head, ratio) {
 
 // The unexplored map as a mask, uncovered along the path up to the replay's time.
 // Uncovering only ever adds, so it keeps a cursor and draws just the new stretch; going
-// backwards starts again from dark.
-function makeDarkness(stats) {
+// backwards starts again from dark. Like the real fog, it stops at the border:
+// ``playable`` is the walkable and swimmable area, or null to darken everything.
+function makeDarkness(stats, playable) {
   const fit = Math.min(1, DARKNESS_MAX_PX / Math.max(stats.width_px, stats.height_px));
   const layer = document.createElement("canvas");
   layer.width = Math.max(1, Math.round(stats.width_px * fit));
@@ -395,7 +397,7 @@ function makeDarkness(stats) {
   const mask = {
     canvas: layer, g: layer.getContext("2d"), fit,
     radius: (stats.reveal_radius_px || 40) * fit,
-    run: 0, point: 0, until: -1,
+    run: 0, point: 0, until: -1, playable,
   };
   resetDarkness(mask);
   return mask;
@@ -406,6 +408,12 @@ function resetDarkness(mask) {
   mask.g.globalAlpha = 1;
   mask.g.fillStyle = COLOURS.fog;
   mask.g.fillRect(0, 0, mask.canvas.width, mask.canvas.height);
+  if (mask.playable) {
+    // Keep the darkness only where the player can go; beyond the border stays clear.
+    mask.g.globalCompositeOperation = "destination-in";
+    mask.g.drawImage(mask.playable, 0, 0, mask.canvas.width, mask.canvas.height);
+    mask.g.globalCompositeOperation = "source-over";
+  }
   mask.run = 0;
   mask.point = 0;
   mask.until = -1;

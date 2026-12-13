@@ -169,6 +169,8 @@ def _publish_worldspace(assets_dir, data_dir, editor_id, out, settings) -> dict:
     os.makedirs(out, exist_ok=True)
 
     _write_fog_png(os.path.join(out, "fog.png"), fog.alpha)
+    if worldspace.bordered:
+        _write_playable_png(os.path.join(out, "playable.png"), worldspace.playable)
     entry = load_manifest(assets_dir)[editor_id]
     relief = entry.get("relief")
     if relief:
@@ -198,6 +200,8 @@ def _publish_worldspace(assets_dir, data_dir, editor_id, out, settings) -> dict:
         "samples": fog.sample_count,
         "last_position": last,
         "relief": bool(relief),
+        # Whether playable.png exists: the replay clips its darkness to it.
+        "playable": worldspace.bordered,
         # How far around the path counts as seen, so the replay can uncover the map
         # the way the real fog was built.
         "reveal_radius_px": round(settings.area_radius / grid.units_per_px_x, 2),
@@ -238,6 +242,20 @@ def relief_in_grid(relief: Image.Image, relief_grid: Grid, grid: Grid) -> Image.
     )
     return relief.transform((width, height), Image.Transform.AFFINE, coefficients,
                             resample=Image.Resampling.BILINEAR, fillcolor=(0, 0, 0))
+
+
+def _write_playable_png(path: str, playable: np.ndarray) -> None:
+    """White where the player can walk or swim, transparent beyond the border.
+
+    The replay draws its darkness from the path alone, so it needs this to stop at the
+    border the way the real fog does.
+    """
+    opacity = Image.fromarray(playable.astype(np.uint8) * 255, mode="L")
+    width, height = opacity.size
+    if width > MAX_FOG_PX:
+        opacity = opacity.resize((MAX_FOG_PX, round(height * MAX_FOG_PX / width)), Image.BOX)
+    white = Image.new("L", opacity.size, 255)
+    Image.merge("LA", (white, opacity)).save(path, optimize=True)
 
 
 def _write_fog_png(path: str, alpha: np.ndarray) -> None:

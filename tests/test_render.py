@@ -21,7 +21,7 @@ def alpha_at(alpha, world_x, world_y):
     return pytest.approx(float(alpha[int(row), int(col)]), abs=1e-6)
 
 
-def layers(tile_class=None, coverage=None, cleared=None, fogged=None):
+def layers(tile_class=None, coverage=None, cleared=None, fogged=None, playable=None):
     empty = np.zeros((SYNTHETIC.height_px, SYNTHETIC.width_px), dtype=bool)
     return fog_alpha(
         grid=SYNTHETIC,
@@ -30,6 +30,7 @@ def layers(tile_class=None, coverage=None, cleared=None, fogged=None):
         poi_cleared=empty if cleared is None else cleared,
         poi_fogged=empty if fogged is None else fogged,
         tile_units=CELL,
+        playable=playable,
     )
 
 
@@ -123,3 +124,30 @@ def test_a_discovered_poi_is_clear_inside_never_visited_ground():
     assert alpha_at(alpha, 5 * CELL, 5 * CELL) == 0.0, "the POI itself"
     assert alpha_at(alpha, 8 * CELL, 8 * CELL) == FOG_ALPHA_UNVISITED, "ground around it"
 
+
+
+def west_half():
+    playable = np.zeros((SYNTHETIC.height_px, SYNTHETIC.width_px), dtype=bool)
+    playable[:, : SYNTHETIC.width_px // 2] = True
+    return playable
+
+
+def test_there_is_no_fog_beyond_the_border():
+    """Fog marks what is left to explore, so it stops at the invisible walls."""
+    alpha = layers(playable=west_half())
+
+    assert alpha_at(alpha, 2 * CELL, 5 * CELL) == FOG_ALPHA_UNVISITED, "inside, unvisited"
+    assert alpha_at(alpha, 8 * CELL, 5 * CELL) == 0.0, "beyond the border"
+
+
+def test_an_undiscovered_poi_beyond_the_border_leaves_no_fog():
+    """It cannot be reached, so it is not left to explore."""
+    fogged = disc_mask(SYNTHETIC, [(8 * CELL, 5 * CELL)], radius_units=2048.0)
+
+    alpha = layers(fogged=fogged, playable=west_half())
+
+    assert alpha_at(alpha, 8 * CELL, 5 * CELL) == 0.0
+
+
+def test_without_a_playable_mask_the_whole_map_is_fogged():
+    assert alpha_at(layers(), 8 * CELL, 5 * CELL) == FOG_ALPHA_UNVISITED

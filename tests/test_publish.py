@@ -434,3 +434,27 @@ def test_a_calibrated_map_publishes_its_relief_in_the_calibrated_frame(tmp_path,
     grid, calibrated = grid_for(entry)
     assert calibrated
     assert relief.size == (round(grid.width_units / 128), round(grid.height_units / 128))
+
+
+# --- The playable area, for the replay ------------------------------------------------
+
+def test_the_playable_area_is_published_for_the_replay(assets, data, tmp_path, template):
+    """The replay's darkness must stop at the border, as the real fog does."""
+    manifest = _read(assets / "worldspaces.json")
+    manifest["Commonwealth"]["border"] = [[[0, 0], [CELL, 0], [CELL, 2 * CELL], [0, 2 * CELL]]]
+    (assets / "worldspaces.json").write_text(json.dumps(manifest))
+
+    out, _ = _build(assets, data, tmp_path, template)
+
+    mask = np.asarray(Image.open(out / "data" / "Commonwealth" / "playable.png").convert("LA"))[:, :, 1]
+    assert mask.shape == (64, 64)
+    assert mask[:, :30].min() == 255, "west half inside the border"
+    assert mask[:, 34:].max() == 0, "east half beyond it"
+    assert _read(out / "data" / "summary.json")["worldspaces"]["Commonwealth"]["playable"] is True
+
+
+def test_without_borders_no_playable_area_is_published(assets, data, tmp_path, template):
+    out, _ = _build(assets, data, tmp_path, template)
+
+    assert not (out / "data" / "Commonwealth" / "playable.png").exists()
+    assert _read(out / "data" / "summary.json")["worldspaces"]["Commonwealth"]["playable"] is False

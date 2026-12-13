@@ -40,12 +40,15 @@ def fog_alpha(
     tile_units: float,
     unvisited_alpha: float = FOG_ALPHA_UNVISITED,
     partial_alpha: float = FOG_ALPHA_PARTIAL,
+    playable: np.ndarray | None = None,
 ) -> np.ndarray:
     """Per-pixel fog opacity, applied in order of increasing authority.
 
     The coarse tile verdict is the backdrop; the true coverage blob shows through it;
     a discovered POI clears its own disc; and an undiscovered POI re-fogs its disc over
-    everything, so a location missed inside swept ground cannot hide.
+    everything, so a location missed inside swept ground cannot hide. Last, nothing
+    beyond the border (outside ``playable``) is fogged at all: fog marks what is left
+    to explore, and that is not.
     """
     tile_alpha = np.full(tile_class.shape, unvisited_alpha, dtype=np.float32)
     tile_alpha[tile_class == PARTIAL] = partial_alpha
@@ -55,4 +58,6 @@ def fog_alpha(
     alpha[coverage] = 0.0
     alpha[poi_cleared] = 0.0
     alpha[poi_fogged] = unvisited_alpha
+    if playable is not None:
+        alpha[~playable] = 0.0
     return alpha
